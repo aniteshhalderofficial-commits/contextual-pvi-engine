@@ -1,6 +1,17 @@
+"""Automated edge-case tests for the Cricsheet data parser.
+
+Run from the project root:
+    python -m pytest src/data_pipeline/test_edge_cases.py -v
+
+Historical integration tests use selected Cricsheet matches.
+Synthetic unit tests verify parser behaviour using controlled input.
+"""
+
 from pathlib import Path
 
-from parser import (
+import pytest
+
+from .parser import (
     load_match,
     parse_match_metadata,
     parse_innings,
@@ -20,298 +31,447 @@ MATCHES_DIR = (
 )
 
 
-EDGE_CASES = {
-    "super_over": "1023647",
-    "dls": "1003861",
-    "penalty": "1068309",
-    "non_boundary": "1023631",
-    "multi_wicket": "1130684",
-    "no_ball": "1001349",
-    "wide": "1001349",
-}
+# ---------------------------------------------------------
+# Historical integration test matches
+# ---------------------------------------------------------
+
+EDGE_CASES = [
+    ("super_over", "1023647"),
+    ("dls", "1003861"),
+    ("penalty", "1068309"),
+    ("non_boundary", "1023631"),
+    ("multi_wicket", "1130684"),
+    ("no_ball", "1001349"),
+    ("wide", "1001349"),
+]
 
 
-def test_match(case_name, match_id):
-    print("\n" + "=" * 70)
-    print(f"{case_name.upper()} TEST — MATCH {match_id}")
-    print("=" * 70)
+def load_historical_match(match_id):
+    """Load one selected historical match through the real parser."""
 
     match_file = MATCHES_DIR / f"{match_id}.json"
 
-    if not match_file.exists():
-        print(f"ERROR: Match file not found: {match_file}")
-        return False
+    if not match_file.is_file():
+        pytest.skip(f"Raw Cricsheet file unavailable: {match_file}")
 
     data = load_match(match_file)
 
-    metadata = parse_match_metadata(
-        data,
+    metadata = parse_match_metadata(data, match_id)
+    innings = parse_innings(data, match_id)
+    deliveries = parse_deliveries(data, match_id)
+    validation = validate_innings_totals(data, deliveries)
+
+    return metadata, innings, deliveries, validation
+
+
+@pytest.mark.parametrize(
+    "case_name,match_id",
+    EDGE_CASES,
+    ids=[case[0] for case in EDGE_CASES],
+)
+def test_historical_match_contains_expected_edge_case(
+    case_name,
+    match_id,
+):
+    """Verify that each selected match contains its expected scenario."""
+
+    metadata, innings, deliveries, validation = load_historical_match(
         match_id
     )
 
-    innings = parse_innings(
-        data,
-        match_id
-    )
+    # Every selected match must pass innings delivery-run reconciliation.
+    assert validation, "No innings validation results were returned"
+    assert all(
+        result["runs_match"] for result in validation
+    ), f"Innings run reconciliation failed for {match_id}"
 
-    deliveries = parse_deliveries(
-        data,
-        match_id
-    )
+    if case_name == "super_over":
+        assert any(
+            record["is_super_over"] for record in innings
+        ), "Expected at least one Super Over innings"
 
-    validation = validate_innings_totals(
-        data,
-        deliveries
-    )
+        assert any(
+            record["is_super_over"] for record in deliveries
+        ), "Expected Super Over deliveries to be marked"
 
-    print("\nMatch metadata:")
-    print(f"  Match ID: {metadata['match_id']}")
-    print(f"  Date: {metadata['date']}")
-    print(f"  Competition: {metadata['competition']}")
-    print(
-        f"  Teams: "
-        f"{metadata['team_1']} vs {metadata['team_2']}"
-    )
-    print(f"  Winner: {metadata['winner']}")
-    print(
-        f"  Result status: "
-        f"{metadata['result_status']}"
-    )
-    print(
-        f"  Result method: "
-        f"{metadata['result_method']}"
-    )
-    print(
-        f"  Margin (runs): "
-        f"{metadata['winning_margin_runs']}"
-    )
-    print(
-        f"  Margin (wickets): "
-        f"{metadata['winning_margin_wickets']}"
-    )
+    elif case_name == "dls":
+        assert metadata["result_method"] == "D/L"
 
-    print("\nInnings:")
-
-    for record in innings:
-        print(
-            f"  Innings {record['innings_number']}: "
-            f"{record['batting_team']} "
-            f"vs {record['bowling_team']}"
-        )
-
-        print(
-            f"    Target: "
-            f"{record['target_runs']} runs / "
-            f"{record['target_overs']} overs"
-        )
-
-        print(
-            f"    Super over: "
-            f"{record['is_super_over']}"
-        )
-
-        print(
-            f"    End reason: "
-            f"{record['innings_end_reason']}"
-        )
-
-        print(
-            f"    Total runs: "
-            f"{record['total_runs']}"
-        )
-
-        print(
-            f"    Total wickets: "
-            f"{record['total_wickets']}"
-        )
-
-    print(
-        f"\nTotal deliveries parsed: "
-        f"{len(deliveries)}"
-    )
-
-    print("\nDetected edge cases:")
-
-    has_super_over = any(
-        record["is_super_over"]
-        for record in innings
-    )
-
-    # D/L is determined from the match outcome method.
-    # A normal chase also has target_runs/target_overs,
-    # so target fields alone should not be treated as D/L.
-    has_dls = (
-        metadata["result_method"] == "D/L"
-    )
-
-    has_penalty = any(
-        record["extra_penalty"] > 0
-        for record in deliveries
-    )
-
-    has_non_boundary = any(
-        record["runs_non_boundary"]
-        for record in deliveries
-    )
-
-    has_multi_wicket = any(
-        len(record["wicket_events"]) > 1
-        for record in deliveries
-    )
-
-    has_no_ball = any(
-        record["extra_noballs"] > 0
-        for record in deliveries
-    )
-
-    has_wide = any(
-        record["extra_wides"] > 0
-        for record in deliveries
-    )
-
-    print(
-        f"  Super over: "
-        f"{has_super_over}"
-    )
-
-    print(
-        f"  DLS/revised target: "
-        f"{has_dls}"
-    )
-
-    print(
-        f"  Penalty extra: "
-        f"{has_penalty}"
-    )
-
-    print(
-        f"  Non-boundary: "
-        f"{has_non_boundary}"
-    )
-
-    print(
-        f"  Multiple wickets: "
-        f"{has_multi_wicket}"
-    )
-
-    print(
-        f"  No-ball: "
-        f"{has_no_ball}"
-    )
-
-    print(
-        f"  Wide: "
-        f"{has_wide}"
-    )
-
-    print("\nInnings total validation:")
-
-    all_totals_match = True
-
-    for result in validation:
-        print(
-            f"  Innings {result['innings_number']}: "
-            f"expected={result['expected_runs']}, "
-            f"parsed={result['parsed_runs']}, "
-            f"match={result['runs_match']}"
-        )
-
-        if not result["runs_match"]:
-            all_totals_match = False
-
-    print("\nRelevant delivery examples:")
-
-    if case_name == "penalty":
-        examples = [
-            d
-            for d in deliveries
-            if d["extra_penalty"] > 0
+        target_innings = [
+            record for record in innings
+            if record["target_runs"] is not None
         ]
+
+        assert target_innings, "Expected an innings target in D/L match"
+
+        assert any(
+            record["target_runs"] > 0
+            and record["target_overs"] is not None
+            and record["target_overs"] > 0
+            for record in target_innings
+        ), "Expected positive revised target runs and overs"
+
+    elif case_name == "penalty":
+        assert any(
+            record["extra_penalty"] > 0
+            for record in deliveries
+        ), "Expected positive penalty extras"
 
     elif case_name == "non_boundary":
-        examples = [
-            d
-            for d in deliveries
-            if d["runs_non_boundary"]
-        ]
+        assert any(
+            record["runs_non_boundary"]
+            for record in deliveries
+        ), "Expected a non-boundary delivery"
 
     elif case_name == "multi_wicket":
-        examples = [
-            d
-            for d in deliveries
-            if len(d["wicket_events"]) > 1
+        multi_wicket_deliveries = [
+            record for record in deliveries
+            if record["wicket_event_count"] > 1
         ]
+
+        assert multi_wicket_deliveries, (
+            "Expected at least one delivery with multiple wicket events"
+        )
+
+        for record in multi_wicket_deliveries:
+            assert record["wicket_event_count"] == len(
+                record["wicket_events"]
+            )
+            assert record["wickets_lost"] == sum(
+                event["is_dismissal"] is True
+                for event in record["wicket_events"]
+            )
 
     elif case_name == "no_ball":
-        examples = [
-            d
-            for d in deliveries
-            if d["extra_noballs"] > 0
+        no_ball_deliveries = [
+            record for record in deliveries
+            if record["extra_noballs"] > 0
         ]
+
+        assert no_ball_deliveries, "Expected positive no-ball extras"
+
+        assert all(
+            not record["is_legal_delivery"]
+            for record in no_ball_deliveries
+        ), "No-ball deliveries must be illegal"
 
     elif case_name == "wide":
-        examples = [
-            d
-            for d in deliveries
-            if d["extra_wides"] > 0
+        wide_deliveries = [
+            record for record in deliveries
+            if record["extra_wides"] > 0
         ]
 
-    else:
-        examples = []
+        assert wide_deliveries, "Expected positive wide extras"
 
-    for delivery in examples[:3]:
-        print(
-            f"  delivery_id={delivery['delivery_id']}, "
-            f"runs_total={delivery['runs_total']}, "
-            f"extras={delivery['runs_extras']}, "
-            f"wicket={delivery['is_wicket']}"
-        )
-
-        if delivery["wicket_events"]:
-            print(
-                f"    wicket_events="
-                f"{delivery['wicket_events']}"
-            )
-
-        if delivery["fielders_involved"]:
-            print(
-                f"    fielders="
-                f"{delivery['fielders_involved']}"
-            )
-
-    return all_totals_match
+        assert all(
+            not record["is_legal_delivery"]
+            for record in wide_deliveries
+        ), "Wide deliveries must be illegal"
 
 
-def main():
-    results = {}
+# ---------------------------------------------------------
+# Synthetic test-data helpers
+# ---------------------------------------------------------
 
-    for case_name, match_id in EDGE_CASES.items():
-        results[case_name] = test_match(
-            case_name,
-            match_id
-        )
+def make_delivery(
+    ball_number,
+    batter_runs=0,
+    extras=None,
+    wickets=None,
+    non_boundary=False,
+):
+    """Create a minimal valid Cricsheet delivery object."""
 
-    print("\n\n" + "=" * 70)
-    print("EDGE-CASE PARSER TEST SUMMARY")
-    print("=" * 70)
+    extras = extras or {}
+    wickets = wickets or []
 
-    passed = 0
+    runs_extras = sum(extras.values())
+    runs_total = batter_runs + runs_extras
 
-    for case_name, result in results.items():
-        status = "PASS" if result else "FAIL"
+    runs = {
+        "batter": batter_runs,
+        "extras": runs_extras,
+        "total": runs_total,
+    }
 
-        print(
-            f"{case_name:20} {status}"
-        )
+    if non_boundary:
+        runs["non_boundary"] = True
 
-        if result:
-            passed += 1
+    delivery = {
+        "actual_delivery": f"0.{ball_number}",
+        "batter": "Batter A",
+        "bowler": "Bowler A",
+        "non_striker": "Batter B",
+        "runs": runs,
+        "wickets": wickets,
+    }
 
-    print(
-        f"\nPassed: "
-        f"{passed}/{len(results)}"
+    if extras:
+        delivery["extras"] = extras
+
+    return delivery
+
+
+def make_match(
+    deliveries,
+    *,
+    super_over=False,
+    target=None,
+    result_method=None,
+):
+    """Create a minimal valid two-team Cricsheet match."""
+
+    info = {
+        "teams": ["Team A", "Team B"],
+        "dates": ["2025-01-01"],
+        "gender": "male",
+        "match_type": "T20",
+        "outcome": {},
+    }
+
+    if result_method is not None:
+        info["outcome"]["method"] = result_method
+
+    innings = {
+        "team": "Team A",
+        "overs": [
+            {
+                "over": 0,
+                "deliveries": deliveries,
+            }
+        ],
+    }
+
+    if super_over:
+        innings["super_over"] = True
+
+    if target is not None:
+        innings["target"] = target
+
+    return {
+        "info": info,
+        "innings": [innings],
+    }
+
+
+# ---------------------------------------------------------
+# Synthetic parser unit tests
+# ---------------------------------------------------------
+
+def test_retired_hurt_is_preserved_but_not_counted_as_wicket():
+    """Retired hurt is an event, not a dismissal."""
+
+    deliveries_source = [
+        make_delivery(
+            1,
+            wickets=[
+                {
+                    "player_out": "Batter A",
+                    "kind": "retired hurt",
+                }
+            ],
+        ),
+        make_delivery(
+            2,
+            wickets=[
+                {
+                    "player_out": "Batter B",
+                    "kind": "retired not out",
+                }
+            ],
+        ),
+        make_delivery(
+            3,
+            wickets=[
+                {
+                    "player_out": "Batter C",
+                    "kind": "retired out",
+                }
+            ],
+        ),
+    ]
+
+    data = make_match(deliveries_source)
+    deliveries = parse_deliveries(data, "synthetic_retirement")
+    innings = parse_innings(data, "synthetic_retirement")
+
+    assert len(deliveries) == 3
+
+    assert deliveries[0]["wicket_event_count"] == 1
+    assert deliveries[0]["wickets_lost"] == 0
+    assert deliveries[0]["wicket_events"][0]["kind"] == "retired hurt"
+    assert deliveries[0]["wicket_events"][0]["is_dismissal"] is False
+
+    assert deliveries[1]["wickets_lost"] == 0
+    assert deliveries[1]["wicket_events"][0]["kind"] == "retired not out"
+    assert deliveries[1]["wicket_events"][0]["is_dismissal"] is False
+
+    assert deliveries[2]["wickets_lost"] == 1
+    assert deliveries[2]["wicket_events"][0]["kind"] == "retired out"
+    assert deliveries[2]["wicket_events"][0]["is_dismissal"] is True
+
+    assert innings[0]["total_wicket_events"] == 3
+    assert innings[0]["total_wickets"] == 1
+
+
+def test_multiple_wicket_events_count_actual_dismissals():
+    """Multiple wicket events are preserved and classified individually."""
+
+    wickets = [
+        {
+            "player_out": "Batter A",
+            "kind": "caught",
+            "fielders": [{"name": "Fielder A"}],
+        },
+        {
+            "player_out": "Batter B",
+            "kind": "run out",
+            "fielders": [{"name": "Fielder B"}],
+        },
+    ]
+
+    data = make_match([
+        make_delivery(1, wickets=wickets)
+    ])
+
+    deliveries = parse_deliveries(data, "synthetic_multi_wicket")
+    innings = parse_innings(data, "synthetic_multi_wicket")
+
+    record = deliveries[0]
+
+    assert record["wicket_event_count"] == 2
+    assert record["wickets_lost"] == 2
+    assert record["is_wicket"] is True
+    assert record["unclassified_wicket_events"] == 0
+
+    assert innings[0]["total_wicket_events"] == 2
+    assert innings[0]["total_wickets"] == 2
+
+
+def test_run_out_preserves_dismissal_kind_and_player():
+    """Run-out events retain the dismissed batter and dismissal kind."""
+
+    wicket = {
+        "player_out": "Batter A",
+        "kind": "run out",
+        "fielders": [{"name": "Fielder A"}],
+    }
+
+    data = make_match([
+        make_delivery(1, wickets=[wicket])
+    ])
+
+    deliveries = parse_deliveries(data, "synthetic_run_out")
+    record = deliveries[0]
+
+    assert record["wicket_event_count"] == 1
+    assert record["wickets_lost"] == 1
+    assert record["wicket_events"][0]["kind"] == "run out"
+    assert record["wicket_events"][0]["player_out"] == "Batter A"
+    assert "Fielder A" in record["fielders_involved"]
+
+
+def test_wides_and_no_balls_are_illegal_deliveries():
+    """Positive wides/no-balls are illegal; ordinary balls are legal."""
+
+    data = make_match([
+        make_delivery(1, extras={"wides": 1}),
+        make_delivery(2, extras={"noballs": 1}),
+        make_delivery(3, batter_runs=1),
+    ])
+
+    deliveries = parse_deliveries(data, "synthetic_extras")
+
+    assert deliveries[0]["extra_wides"] == 1
+    assert deliveries[0]["is_legal_delivery"] is False
+
+    assert deliveries[1]["extra_noballs"] == 1
+    assert deliveries[1]["is_legal_delivery"] is False
+
+    assert deliveries[2]["is_legal_delivery"] is True
+
+
+def test_super_over_flag_is_preserved_on_innings_and_deliveries():
+    """Super Over status is propagated to all deliveries in that innings."""
+
+    data = make_match(
+        [make_delivery(1, batter_runs=2)],
+        super_over=True,
+    )
+
+    innings = parse_innings(data, "synthetic_super_over")
+    deliveries = parse_deliveries(data, "synthetic_super_over")
+
+    assert innings[0]["is_super_over"] is True
+    assert deliveries
+    assert all(
+        record["is_super_over"] is True
+        for record in deliveries
     )
 
 
-if __name__ == "__main__":
-    main()
+def test_dls_method_and_target_values_are_preserved():
+    """D/L result method and innings target values remain available."""
+
+    data = make_match(
+        [make_delivery(1, batter_runs=1)],
+        target={"runs": 75, "overs": 8},
+        result_method="D/L",
+    )
+
+    metadata = parse_match_metadata(data, "synthetic_dls")
+    innings = parse_innings(data, "synthetic_dls")
+
+    assert metadata["result_method"] == "D/L"
+    assert innings[0]["target_runs"] == 75
+    assert innings[0]["target_overs"] == 8
+
+
+def test_non_boundary_flag_is_preserved():
+    """The source non-boundary indicator is retained."""
+
+    data = make_match([
+        make_delivery(
+            1,
+            batter_runs=4,
+            non_boundary=True,
+        )
+    ])
+
+    deliveries = parse_deliveries(data, "synthetic_non_boundary")
+
+    assert deliveries[0]["runs_batter"] == 4
+    assert deliveries[0]["runs_non_boundary"] is True
+
+
+def test_innings_run_reconciliation_passes():
+    """Parsed delivery runs reconcile with source innings delivery runs."""
+
+    data = make_match([
+        make_delivery(1, batter_runs=2),
+        make_delivery(2, extras={"wides": 1}),
+        make_delivery(3, batter_runs=4),
+    ])
+
+    deliveries = parse_deliveries(data, "synthetic_run_reconciliation")
+    validation = validate_innings_totals(data, deliveries)
+
+    assert len(validation) == 1
+    assert validation[0]["expected_runs"] == 7
+    assert validation[0]["parsed_runs"] == 7
+    assert validation[0]["runs_match"] is True
+
+
+def test_load_match_rejects_malformed_json(tmp_path):
+    """Malformed JSON should produce the parser's documented exception."""
+
+    from .parser import CricsheetParseError
+
+    malformed_file = tmp_path / "malformed.json"
+    malformed_file.write_text(
+        '{"info": ',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(CricsheetParseError):
+        load_match(malformed_file)

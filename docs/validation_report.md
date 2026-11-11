@@ -28,7 +28,7 @@ The processed datasets are:
 
 ## 3. Overall Validation Result
 
-The complete processed dataset was subjected to full validation.
+The full validation command checked all 11,017 men's T20/IT20 match JSON files indexed by `data/processed/match_metadata.csv`. The validator checks the raw Cricsheet match structures and delivery-level consistency; it is not, by itself, a complete re-validation of every processed CSV column.
 
 | Validation Metric                 |    Result |
 | --------------------------------- | --------: |
@@ -40,14 +40,14 @@ The complete processed dataset was subjected to full validation.
 | Total deliveries                  | 2,514,237 |
 | Legal deliveries                  | 2,418,780 |
 | Wicket events                     |   138,084 |
-| Wickets lost                      |   137,893 |
+| Wickets lost                      |   137,884 |
 | Duplicate canonical delivery keys |         0 |
 
 ### Final Status
 
 **PASS**
 
-All 11,017 processed matches passed the validation checks.
+All 11,017 indexed men's T20/IT20 source matches passed the implemented validation checks.
 
 There were:
 
@@ -60,65 +60,74 @@ There were:
 
 ## 4. Validation Checks
 
-The validation process checks the following areas.
+The full validator (`python -m src.data_pipeline.validate_dataset full`) checks the indexed raw Cricsheet JSON files.
 
 ### 4.1 Match Structure
 
-The validator checks that match-level information is present and structurally valid, including:
-
-- Match ID
-- Date
-- Teams
-- Competition
-- Season
-- Match type
-- Gender
-- Winner and result information where available
-
----
+- Exactly two teams are present.
+- Match gender is `male`.
+- Match type is `T20` or `IT20`.
+- At least one innings is present.
 
 ### 4.2 Innings Structure
 
-The validator checks innings-level records for:
-
-- Valid match references
-- Valid innings numbering
-- Batting team
-- Bowling team
-- Target information where applicable
-- Innings totals
-- Wickets lost
-- Super-over information
-- Innings ending information
-
----
+- The innings batting team belongs to the match teams.
+- Over records contain an over number.
+- Overs are in ascending order and do not repeat consecutively.
+- Innings-level delivery, run, legal-delivery, and wicket-event counts are accumulated.
 
 ### 4.3 Delivery Structure
 
-Each delivery is checked for the expected canonical delivery fields, including:
+- Batter, bowler, and non-striker fields are present.
+- Canonical delivery keys are checked for duplicates using the match ID, innings number, over number, and delivery sequence within the over.
+- Delivery run components reconcile: batter runs plus extras equal total runs.
+- Categorized extras reconcile with `runs.extras`.
+- Unknown extras categories are reported as warnings.
+- Legal deliveries are identified by the absence of wides and no-balls.
 
-- Match ID
-- Innings number
-- Over number
-- Ball number
-- Batter
-- Bowler
-- Non-striker
-- Batting team
-- Bowling team
-- Runs
-- Extras
-- Legal-delivery status
-- Wicket information
+### 4.4 Wicket Classification
+
+All wicket records are counted as wicket events. Wickets lost are counted separately.
+
+The validator excludes these non-dismissal events from wickets lost:
+
+- `retired hurt`
+- `retired not out`
+
+The following remains a dismissal and counts as a wicket lost:
+
+- `retired out`
+
+For the full dataset, the reconciliation is:
+
+```text
+Wicket events                         138,084
+Less: retired hurt                       191
+Less: retired not out                      9
+                                      -------
+Wickets lost                          137,884
+```
+
+### 4.5 Validation Scope and Limitations
+
+This validator checks the raw Cricsheet JSON match data selected through the canonical metadata index. It does not independently validate every field in the processed CSV files, nor does it prove that every cricket-specific edge case is semantically correct.
+
+Separate dataset-building and CSV integrity checks were performed during the pipeline process. Their results should be documented separately from the raw JSON validation results.
 
 ---
 
-### 4.4 Delivery Ordering
+## 5. Reproduction
 
-Deliveries are checked to ensure that their canonical ordering is consistent within each innings.
+Run the quick validation on the first 100 indexed matches:
 
-The canonical delivery identity is:
-
-```text
-(match_id, innings_number, over_number, ball_number)
+```powershell
+python -m src.data_pipeline.validate_dataset quick
 ```
+
+Run the full validation on all indexed men's T20/IT20 matches:
+
+```powershell
+python -m src.data_pipeline.validate_dataset full
+```
+
+The full run completed with 11,017 valid matches, zero errors, zero warnings, and zero duplicate canonical delivery keys.

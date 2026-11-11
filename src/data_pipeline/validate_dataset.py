@@ -380,9 +380,15 @@ def validate_match(file_path):
                         wicket_kind
                     ] += 1
 
-                    # Retired hurt is recorded as an event,
-                    # but is not a wicket lost.
-                    if wicket_kind != "retired hurt":
+                    # Retired hurt and retired not out are recorded
+                    # as wicket events, but do not count as wickets lost.
+                    # Retired out remains a dismissal and counts as a wicket.
+                    non_dismissal_kinds = {
+                        "retired hurt",
+                        "retired not out",
+                    }
+
+                    if wicket_kind not in non_dismissal_kinds:
                         total_wickets_lost += 1
                         innings_wickets_lost += 1
 
@@ -726,6 +732,9 @@ def main():
             "  python validate_dataset.py full"
         )
 
+        sys.exit(1)
+
+    if result["total_errors"] > 0 or result["invalid_matches"] > 0:
         sys.exit(1)
 
 
