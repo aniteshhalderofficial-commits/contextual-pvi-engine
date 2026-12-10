@@ -247,3 +247,6 @@ logs/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Generated development samples
+data/sample/*.csv
